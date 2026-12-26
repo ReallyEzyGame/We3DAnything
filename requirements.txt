@@ -1,0 +1,10 @@
+omegaconf
+einops
+transformers==4.57.6
+huggingface-hub==0.36.2
+trimesh
+scipy
+pillow
+numpy
+matplotlib
+imageio[ffmpeg]
