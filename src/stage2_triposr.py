@@ -4,8 +4,22 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import torch
+import trimesh
 from PIL import Image
+
+
+def align_triposr_to_gltf(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Convert TripoSR coordinates (Z-up, +X front) to glTF 2.0 (Y-up, +Z front).
+
+    When Blender imports the resulting .glb, the object lands upright (+Z up)
+    and facing the standard Front camera (-Y).
+    """
+    rot_x = trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0])
+    rot_y = trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 1, 0])
+    mesh.apply_transform(rot_y @ rot_x)
+    return mesh
 
 
 def run_triposr(
@@ -14,6 +28,7 @@ def run_triposr(
     triposr_dir: Path,
     chunk_size: int = 8192,
     mc_resolution: int = 256,
+    align_gltf: bool = True,
     metrics_csv: Path | None = None,
 ) -> Path:
     sys.path.insert(0, str(triposr_dir))
@@ -44,6 +59,10 @@ def run_triposr(
         has_vertex_color=True,
         resolution=mc_resolution,
     )[0]
+
+    if align_gltf:
+        mesh = align_triposr_to_gltf(mesh)
+
     mesh.export(out_glb)
 
     elapsed = time.perf_counter() - t0
@@ -98,6 +117,7 @@ if __name__ == "__main__":
     parser.add_argument("--triposr-dir", type=Path, default=Path("/content/TripoSR"))
     parser.add_argument("--chunk-size", type=int, default=8192)
     parser.add_argument("--mc-resolution", type=int, default=256)
+    parser.add_argument("--no-align", action="store_true", help="Skip glTF Y-up/+Z-front axis alignment.")
     parser.add_argument("--metrics-csv", type=Path, default=None)
     args = parser.parse_args()
 
@@ -107,7 +127,6 @@ if __name__ == "__main__":
         triposr_dir=args.triposr_dir,
         chunk_size=args.chunk_size,
         mc_resolution=args.mc_resolution,
+        align_gltf=not args.no_align,
         metrics_csv=args.metrics_csv,
     )
-
-    
