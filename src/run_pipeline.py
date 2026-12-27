@@ -5,14 +5,16 @@ from pathlib import Path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="We3DAnything: Prompt-Guided Image-to-3D Pipeline")
+    parser = argparse.ArgumentParser(description="We3DAnything v2.0: Prompt-Guided Image-to-3D (Hunyuan3D-2)")
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--prompt", type=str, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--triposr-dir", type=Path, default=Path("/content/TripoSR"))
+    parser.add_argument("--hunyuan-dir", type=Path, default=Path("/content/Hunyuan3D-2"))
+    parser.add_argument("--model-id", type=str, default="tencent/Hunyuan3D-2")
+    parser.add_argument("--subfolder", type=str, default=None)
     parser.add_argument("--box-threshold", type=float, default=0.25)
-    parser.add_argument("--chunk-size", type=int, default=8192)
-    parser.add_argument("--mc-resolution", type=int, default=256)
+    parser.add_argument("--steps", type=int, default=30)
+    parser.add_argument("--octree-resolution", type=int, default=256)
     args = parser.parse_args()
 
     src_dir = Path(__file__).resolve().parent
@@ -33,28 +35,27 @@ def main() -> None:
         check=True,
     )
 
-    cutout_gray = cutouts_dir / f"{args.image.stem}_cutout_gray.png"
+    cutout_rgba = cutouts_dir / f"{args.image.stem}_cutout_rgba.png"
     out_glb = meshes_dir / f"{args.image.stem}.glb"
 
-    # Stage 2: Fresh GPU process for TripoSR (zero leftover VRAM from Stage 1)
-    subprocess.run(
-        [
-            sys.executable,
-            str(src_dir / "stage2_triposr.py"),
-            "--input", str(cutout_gray),
-            "--output", str(out_glb),
-            "--triposr-dir", str(args.triposr_dir),
-            "--chunk-size", str(args.chunk_size),
-            "--mc-resolution", str(args.mc_resolution),
-            "--metrics-csv", str(metrics_csv),
-        ],
-        check=True,
-    )
+    # Stage 2: Fresh GPU process for Hunyuan3D-2 (zero leftover VRAM from Stage 1)
+    stage2_cmd = [
+        sys.executable,
+        str(src_dir / "stage2_hunyuan3d.py"),
+        "--input", str(cutout_rgba),
+        "--output", str(out_glb),
+        "--hunyuan-dir", str(args.hunyuan_dir),
+        "--model-id", args.model_id,
+        "--steps", str(args.steps),
+        "--octree-resolution", str(args.octree_resolution),
+        "--metrics-csv", str(metrics_csv),
+    ]
+    if args.subfolder:
+        stage2_cmd.extend(["--subfolder", args.subfolder])
 
+    subprocess.run(stage2_cmd, check=True)
     print(f"\nPipeline complete! Open this file in Blender:\n  {out_glb}")
 
 
 if __name__ == "__main__":
     main()
-
-    
