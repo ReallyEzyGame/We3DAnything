@@ -134,7 +134,7 @@ def run_decompose(
     print(f"[Stage 1 - Extract] Image: {image_path.name} ({img_w}x{img_h}) | Prompt: '{clean_prompt}'")
 
     # 1. Grounding DINO detection
-    gd_id = "IDEA-Research/grounding-dino-tiny"
+    gd_id = "IDEA-Research/grounding-dino-base"
     gd_processor = AutoProcessor.from_pretrained(gd_id)
     gd_model = AutoModelForZeroShotObjectDetection.from_pretrained(gd_id).to(device)
 
