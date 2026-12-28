@@ -69,7 +69,8 @@ def ensure_renderable_material(obj: bpy.types.Object) -> None:
         return
 
     mat = bpy.data.materials.new(name=f"{obj.name}_AutoMat")
-    mat.use_nodes = True
+    if mat.node_tree is None:
+        mat.use_nodes = True
     nodes = mat.node_tree.nodes
     links = mat.node_tree.links
     bsdf = nodes.get("Principled BSDF")
@@ -150,7 +151,7 @@ def inspect_meshes(mesh_objs: list[bpy.types.Object]) -> dict:
         "non_manifold_edges": non_manifold_edges,
         "boundary_edges": boundary_edges,
         "loose_verts": loose_verts,
-        "is_watertight": (non_manifold_edges == 0 and boundary_edges == 0),
+        "is_watertight": (total_faces > 0 and non_manifold_edges == 0 and boundary_edges == 0),
         "has_uvs": has_uvs,
         "has_vertex_colors": has_vertex_colors,
         "_center": center,
@@ -205,7 +206,8 @@ def setup_render_environment(engine: str, resolution: int, samples: int) -> bpy.
     # Neutral light-gray studio world
     world = bpy.data.worlds.new("StudioWorld")
     scene.world = world
-    world.use_nodes = True
+    if world.node_tree is None:
+        world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg is not None:
         bg.inputs["Color"].default_value = (0.42, 0.42, 0.45, 1.0)
@@ -324,12 +326,18 @@ def main() -> None:
 
     rows = []
     for idx, mesh_path in enumerate(mesh_files, start=1):
-        print(f"\n[{idx}/{len(mesh_files)}] Inspecting & rendering: {mesh_path.name}")
+        rel_file = mesh_path.name if args.input.is_file() else str(mesh_path.relative_to(args.input))
+        render_stem = (
+            mesh_path.stem
+            if (args.input.is_file() or mesh_path.parent == args.input)
+            else "_".join(mesh_path.relative_to(args.input).with_suffix("").parts)
+        )
+        print(f"\n[{idx}/{len(mesh_files)}] Inspecting & rendering: {rel_file}")
         reset_scene()
 
         mesh_objs = import_mesh_file(mesh_path)
         if not mesh_objs:
-            print(f"  WARNING: No mesh geometry found in {mesh_path.name}, skipping.")
+            print(f"  WARNING: No mesh geometry found in {rel_file}, skipping.")
             continue
 
         for obj in mesh_objs:
@@ -347,7 +355,7 @@ def main() -> None:
         )
         grid_path = render_four_angles(
             cam_obj=cam_obj,
-            stem=mesh_path.stem,
+            stem=render_stem,
             out_dir=renders_dir,
             distance=args.distance,
             elevation_deg=args.elevation,
@@ -355,7 +363,7 @@ def main() -> None:
         )
 
         row = {
-            "file": mesh_path.name,
+            "file": rel_file,
             **stats,
             "render_grid": grid_path.name,
         }
@@ -370,7 +378,7 @@ def main() -> None:
         )
 
     if rows:
-        with open(csv_path, "w", newline="") as f:
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
