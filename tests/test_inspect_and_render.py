@@ -261,6 +261,11 @@ class TestInspectAndNormalize(unittest.TestCase):
             self.assertTrue(stats["is_watertight"])
             self.assertEqual(stats["triangles"], 12)
 
+            empty_faces = FakeMeshData(num_verts=0, polygons=[], edges=[], loose_verts=0)
+            empty_obj = FakeObject("EmptyMesh", empty_faces, obj_type="MESH")
+            empty_stats = mod.inspect_meshes([empty_obj])
+            self.assertFalse(empty_stats["is_watertight"])
+
     def test_normalize_for_render_parents_roots_scales_and_centers_pivot(self) -> None:
         with load_inspect_and_render() as (mod, state):
             root_empty = FakeObject("RootEmpty", None, obj_type="EMPTY")
@@ -425,6 +430,40 @@ class TestMainWorkflow(unittest.TestCase):
             self.assertEqual(rows[0]["is_watertight"], "True")
             self.assertEqual(rows[0]["has_uvs"], "True")
             self.assertEqual(rows[0]["render_grid"], "good_mesh_4view.png")
+
+    def test_main_disambiguates_nested_subdirectories(self) -> None:
+        with load_inspect_and_render() as (mod, state), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            in_dir = root / "benchmarks"
+            out_dir = root / "qa"
+            (in_dir / "scene_a" / "meshes").mkdir(parents=True)
+            (in_dir / "scene_b" / "meshes").mkdir(parents=True)
+            (in_dir / "scene_a" / "meshes" / "obj_00_mug.glb").write_bytes(b"glTF")
+            (in_dir / "scene_b" / "meshes" / "obj_00_mug.glb").write_bytes(b"glTF")
+
+            state.on_import = lambda fmt, path: [FakeObject("Mug", FakeMeshData(), obj_type="MESH")]
+            argv = [
+                "blender",
+                "--",
+                "--input",
+                str(in_dir),
+                "--output",
+                str(out_dir),
+                "--resolution",
+                "8",
+                "--samples",
+                "2",
+            ]
+            with patch.object(sys, "argv", argv):
+                mod.main()
+
+            with open(out_dir / "blender_qa.csv", newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 2)
+            self.assertNotEqual(rows[0]["file"], rows[1]["file"])
+            self.assertNotEqual(rows[0]["render_grid"], rows[1]["render_grid"])
+            self.assertTrue((out_dir / "renders" / rows[0]["render_grid"]).exists())
+            self.assertTrue((out_dir / "renders" / rows[1]["render_grid"]).exists())
 
 
 if __name__ == "__main__":

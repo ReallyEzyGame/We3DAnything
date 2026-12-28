@@ -21,6 +21,19 @@ class FakeEuler:
     def __iter__(self):
         return iter((self.x, self.y, self.z))
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (FakeVector, tuple, list)):
+            vals = tuple(other)
+            return len(vals) == 3 and (self.x, self.y, self.z) == (
+                float(vals[0]),
+                float(vals[1]),
+                float(vals[2]),
+            )
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"FakeVector(({self.x}, {self.y}, {self.z}))"
+
 
 class FakeQuat:
     def __init__(self, direction: "FakeVector") -> None:
@@ -47,6 +60,19 @@ class FakeVector:
 
     def __iter__(self):
         return iter((self.x, self.y, self.z))
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (FakeVector, tuple, list)):
+            vals = tuple(other)
+            return len(vals) == 3 and (self.x, self.y, self.z) == (
+                float(vals[0]),
+                float(vals[1]),
+                float(vals[2]),
+            )
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"FakeVector(({self.x}, {self.y}, {self.z}))"
 
     def to_track_quat(self, track_axis: str, up_axis: str) -> FakeQuat:
         return FakeQuat(self)
@@ -81,7 +107,12 @@ class FakeSocket:
 
 
 class FakeNode:
-    def __init__(self, node_type: str, inputs: dict[str, FakeSocket] | None = None, outputs: dict[str, FakeSocket] | None = None) -> None:
+    def __init__(
+        self,
+        node_type: str,
+        inputs: dict[str, FakeSocket] | None = None,
+        outputs: dict[str, FakeSocket] | None = None,
+    ) -> None:
         self.type = node_type
         self.inputs = inputs or {}
         self.outputs = outputs or {}
@@ -113,7 +144,7 @@ class FakeLinks:
 class FakeMaterial:
     def __init__(self, name: str) -> None:
         self.name = name
-        self.use_nodes = False
+        self.use_nodes = True
         bsdf = FakeNode(
             "BSDF_PRINCIPLED",
             inputs={
@@ -130,7 +161,7 @@ class FakeMaterial:
 class FakeWorld:
     def __init__(self, name: str) -> None:
         self.name = name
-        self.use_nodes = False
+        self.use_nodes = True
         bg = FakeNode(
             "BACKGROUND",
             inputs={
@@ -154,7 +185,9 @@ class FakeMeshData:
     ) -> None:
         self.vertices = [object()] * num_verts
         poly_sizes = polygons if polygons is not None else [3, 3, 4]
-        self.polygons = [SimpleNamespace(vertices=list(range(sz))) for sz in poly_sizes]
+        self.polygons = [
+            SimpleNamespace(vertices=list(range(sz)), use_smooth=False) for sz in poly_sizes
+        ]
         self.uv_layers = list(uv_layers or [])
         self.color_attributes = [SimpleNamespace(name=n) for n in (color_attributes or [])]
         self.materials = list(materials or [])
@@ -176,22 +209,62 @@ class FakeObject:
         self.name = name
         self.data = object_data
         self.type = obj_type
-        self.location = FakeVector((0.0, 0.0, 0.0))
-        self.scale = FakeVector((1.0, 1.0, 1.0))
+        self._location = FakeVector((0.0, 0.0, 0.0))
+        self._scale = FakeVector((1.0, 1.0, 1.0))
         self.rotation_euler = FakeEuler(0.0, 0.0, 0.0)
         self.parent = parent
+        self.selected = False
         self.matrix_world = matrix_world or FakeMatrix()
         self.matrix_parent_inverse = FakeMatrix()
-        self.bound_box = bound_box or [
-            (-1.0, -1.0, -1.0),
-            (-1.0, -1.0, 1.0),
-            (-1.0, 1.0, -1.0),
-            (-1.0, 1.0, 1.0),
-            (1.0, -1.0, -1.0),
-            (1.0, -1.0, 1.0),
-            (1.0, 1.0, -1.0),
-            (1.0, 1.0, 1.0),
-        ]
+        self.bound_box = (
+            bound_box
+            if bound_box is not None
+            else [
+                (-1.0, -1.0, -1.0),
+                (-1.0, -1.0, 1.0),
+                (-1.0, 1.0, -1.0),
+                (-1.0, 1.0, 1.0),
+                (1.0, -1.0, -1.0),
+                (1.0, -1.0, 1.0),
+                (1.0, 1.0, -1.0),
+                (1.0, 1.0, 1.0),
+            ]
+        )
+
+    def select_set(self, selected: bool) -> None:
+        self.selected = bool(selected)
+
+    @property
+    def location(self) -> FakeVector:
+        return self._location
+
+    @location.setter
+    def location(self, val) -> None:
+        self._location = val if isinstance(val, FakeVector) else FakeVector(tuple(val))
+
+    @property
+    def scale(self) -> FakeVector:
+        return self._scale
+
+    @scale.setter
+    def scale(self, val) -> None:
+        self._scale = val if isinstance(val, FakeVector) else FakeVector(tuple(val))
+
+    @property
+    def dimensions(self) -> FakeVector:
+        if not self.bound_box:
+            return FakeVector((0.0, 0.0, 0.0))
+        xs = [pt[0] for pt in self.bound_box]
+        ys = [pt[1] for pt in self.bound_box]
+        zs = [pt[2] for pt in self.bound_box]
+        sx, sy, sz = tuple(self.scale)
+        return FakeVector(
+            (
+                (max(xs) - min(xs)) * abs(sx),
+                (max(ys) - min(ys)) * abs(sy),
+                (max(zs) - min(zs)) * abs(sz),
+            )
+        )
 
     def evaluated_get(self, depsgraph):
         return self
@@ -261,9 +334,13 @@ class FakeBlenderState:
         ]
         self.render_calls: list[dict] = []
         self.import_calls: list[tuple[str, str]] = []
+        self.export_gltf_calls: list[dict] = []
+        self.saved_blend_calls: list[dict] = []
         self.reset_calls: int = 0
+        self.view_layer_updates: int = 0
         self.on_import = None  # optional callback(fmt, filepath) -> list[FakeObject]
         self.created_objects: list[FakeObject] = []
+        self.removed_objects: list[str] = []
         self.created_lights: list[SimpleNamespace] = []
         self.created_cameras: list[SimpleNamespace] = []
         self.created_materials: list[FakeMaterial] = []
@@ -272,6 +349,10 @@ class FakeBlenderState:
 
     def _init_scene(self) -> None:
         self.scene_objects: list[FakeObject] = []
+        self.view_layer = SimpleNamespace(
+            objects=SimpleNamespace(active=None),
+            update=self._update_view_layer,
+        )
         enum_items = [SimpleNamespace(identifier=e) for e in self.available_engines]
         self.scene = SimpleNamespace(
             objects=self.scene_objects,
@@ -289,6 +370,9 @@ class FakeBlenderState:
             world=None,
             camera=None,
         )
+
+    def _update_view_layer(self) -> None:
+        self.view_layer_updates += 1
 
     def build_modules(self) -> dict[str, ModuleType]:
         state = self
@@ -310,6 +394,18 @@ class FakeBlenderState:
             state.reset_calls += 1
             state._init_scene()
             bpy_mod.context.scene = state.scene
+            bpy_mod.context.view_layer = state.view_layer
+
+        def save_as_mainfile(filepath: str) -> None:
+            Path(filepath).parent.mkdir(parents=True, exist_ok=True)
+            Path(filepath).write_bytes(b"BLENDER-v502")
+            state.saved_blend_calls.append(
+                {
+                    "filepath": filepath,
+                    "engine": state.scene.render.engine,
+                    "resolution": (state.scene.render.resolution_x, state.scene.render.resolution_y),
+                }
+            )
 
         def _do_import(fmt: str, filepath: str) -> None:
             state.import_calls.append((fmt, filepath))
@@ -317,6 +413,51 @@ class FakeBlenderState:
                 imported = state.on_import(fmt, filepath)
                 for obj in imported:
                     state.scene_objects.append(obj)
+
+        def export_gltf(filepath: str, export_format: str = "GLB", **kwargs) -> None:
+            Path(filepath).parent.mkdir(parents=True, exist_ok=True)
+            Path(filepath).write_bytes(b"glTF\x02\x00\x00\x00\x0c\x00\x00\x00")
+            state.export_gltf_calls.append(
+                {
+                    "filepath": filepath,
+                    "export_format": export_format,
+                    "scene_objects": [o.name for o in state.scene_objects],
+                    "kwargs": kwargs,
+                }
+            )
+
+        def select_all(action: str = "DESELECT") -> None:
+            flag = action == "SELECT"
+            for obj in state.scene_objects:
+                obj.selected = flag
+
+        def parent_clear(type: str = "CLEAR") -> None:
+            for obj in state.scene_objects:
+                if obj.selected:
+                    obj.parent = None
+
+        def join_objects() -> None:
+            active = state.view_layer.objects.active
+            if active is None:
+                return
+            others = [o for o in state.scene_objects if o.selected and o is not active and o.type == "MESH"]
+            for other in others:
+                active.data.vertices.extend(other.data.vertices)
+                active.data.polygons.extend(other.data.polygons)
+                state.scene_objects.remove(other)
+
+        def transform_apply(location: bool = False, rotation: bool = False, scale: bool = False) -> None:
+            for obj in state.scene_objects:
+                if obj.selected:
+                    if location:
+                        obj.location = FakeVector((0.0, 0.0, 0.0))
+                    if rotation:
+                        obj.rotation_euler = FakeEuler(0.0, 0.0, 0.0)
+                    if scale:
+                        obj.scale = FakeVector((1.0, 1.0, 1.0))
+
+        def origin_set(type: str = "ORIGIN_GEOMETRY", center: str = "MEDIAN") -> None:
+            pass
 
         def render_fn(write_still: bool = True) -> None:
             idx = len(state.render_calls)
@@ -346,6 +487,11 @@ class FakeBlenderState:
             obj = FakeObject(name=name, object_data=object_data, obj_type=obj_type)
             state.created_objects.append(obj)
             return obj
+
+        def remove_object(obj: FakeObject, do_unlink: bool = True) -> None:
+            state.removed_objects.append(obj.name)
+            if obj in state.scene_objects:
+                state.scene_objects.remove(obj)
 
         def new_light(name: str, type: str = "SUN") -> SimpleNamespace:
             light = SimpleNamespace(name=name, type=type, energy=1.0, _kind="LIGHT")
@@ -381,20 +527,30 @@ class FakeBlenderState:
             wm=SimpleNamespace(
                 read_factory_settings=read_factory_settings,
                 obj_import=lambda filepath: _do_import("wm.obj_import", filepath),
+                save_as_mainfile=save_as_mainfile,
             ),
             import_scene=SimpleNamespace(
                 gltf=lambda filepath: _do_import("import_scene.gltf", filepath),
                 obj=lambda filepath: _do_import("import_scene.obj", filepath),
             ),
+            export_scene=SimpleNamespace(gltf=export_gltf),
+            object=SimpleNamespace(
+                select_all=select_all,
+                parent_clear=parent_clear,
+                join=join_objects,
+                transform_apply=transform_apply,
+                origin_set=origin_set,
+            ),
             render=SimpleNamespace(render=render_fn),
         )
         bpy_mod.context = SimpleNamespace(
             scene=state.scene,
+            view_layer=state.view_layer,
             evaluated_depsgraph_get=lambda: SimpleNamespace(),
         )
         bpy_mod.data = SimpleNamespace(
             materials=SimpleNamespace(new=new_material),
-            objects=SimpleNamespace(new=new_object),
+            objects=SimpleNamespace(new=new_object, remove=remove_object),
             worlds=SimpleNamespace(new=FakeWorld),
             lights=SimpleNamespace(new=new_light),
             cameras=SimpleNamespace(new=new_camera),
@@ -405,12 +561,13 @@ class FakeBlenderState:
 
 
 @contextmanager
-def load_inspect_and_render(
+def _load_blender_script(
+    script_filename: str,
+    module_name: str,
     available_engines: tuple[str, ...] = ("CYCLES", "BLENDER_EEVEE_NEXT"),
 ):
-    """Load blender_tools/inspect_and_render.py against an isolated FakeBlenderState."""
     project_root = Path(__file__).resolve().parents[1]
-    script_path = project_root / "blender_tools" / "inspect_and_render.py"
+    script_path = project_root / "blender_tools" / script_filename
 
     state = FakeBlenderState(available_engines=available_engines)
     fake_mods = state.build_modules()
@@ -418,7 +575,7 @@ def load_inspect_and_render(
     saved = {k: sys.modules.get(k) for k in fake_mods}
     sys.modules.update(fake_mods)
     try:
-        spec = importlib.util.spec_from_file_location("inspect_and_render_tested", script_path)
+        spec = importlib.util.spec_from_file_location(module_name, script_path)
         module = importlib.util.module_from_spec(spec)
         assert spec is not None and spec.loader is not None
         spec.loader.exec_module(module)
@@ -429,3 +586,29 @@ def load_inspect_and_render(
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = orig
+
+
+@contextmanager
+def load_inspect_and_render(
+    available_engines: tuple[str, ...] = ("CYCLES", "BLENDER_EEVEE_NEXT"),
+):
+    """Load blender_tools/inspect_and_render.py against an isolated FakeBlenderState."""
+    with _load_blender_script(
+        "inspect_and_render.py",
+        "inspect_and_render_tested",
+        available_engines=available_engines,
+    ) as loaded:
+        yield loaded
+
+
+@contextmanager
+def load_assemble_scene(
+    available_engines: tuple[str, ...] = ("CYCLES", "BLENDER_EEVEE_NEXT"),
+):
+    """Load blender_tools/assemble_scene.py against an isolated FakeBlenderState."""
+    with _load_blender_script(
+        "assemble_scene.py",
+        "assemble_scene_tested",
+        available_engines=available_engines,
+    ) as loaded:
+        yield loaded

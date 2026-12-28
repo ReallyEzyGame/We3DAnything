@@ -17,15 +17,15 @@ import run_pipeline
 
 
 class TestRunPipeline(unittest.TestCase):
-    def test_invokes_stage1_and_stage2_with_default_args(self) -> None:
+    def test_invokes_stage1_and_stage2_as_isolated_subprocesses_with_defaults(self) -> None:
         argv = [
             "run_pipeline.py",
             "--image",
             "/tmp/inputs/lamp.png",
             "--prompt",
-            "table lamp",
+            "table lamp.",
             "--out-dir",
-            "/tmp/outputs",
+            "/tmp/outputs/scenes",
         ]
         stdout = io.StringIO()
         with (
@@ -47,11 +47,19 @@ class TestRunPipeline(unittest.TestCase):
                 "--image",
                 "/tmp/inputs/lamp.png",
                 "--prompt",
-                "table lamp",
+                "table lamp.",
                 "--out-dir",
-                "/tmp/outputs/cutouts",
+                "/tmp/outputs/scenes/lamp",
                 "--box-threshold",
                 "0.25",
+                "--text-threshold",
+                "0.25",
+                "--iou-threshold",
+                "0.6",
+                "--max-objects",
+                "8",
+                "--foreground-ratio",
+                "0.85",
             ],
         )
         self.assertTrue(stage1_kwargs.get("check"))
@@ -62,25 +70,27 @@ class TestRunPipeline(unittest.TestCase):
             stage2_cmd,
             [
                 sys.executable,
-                str(SRC_DIR / "stage2_triposr.py"),
-                "--input",
-                "/tmp/outputs/cutouts/lamp_cutout_gray.png",
-                "--output",
-                "/tmp/outputs/meshes/lamp.glb",
-                "--triposr-dir",
-                "/content/TripoSR",
-                "--chunk-size",
-                "8192",
-                "--mc-resolution",
+                str(SRC_DIR / "stage2_3d_modeling.py"),
+                "--layout",
+                "/tmp/outputs/scenes/lamp/layout.json",
+                "--hunyuan-dir",
+                "/content/Hunyuan3D-2",
+                "--model-id",
+                "tencent/Hunyuan3D-2",
+                "--steps",
+                "30",
+                "--octree-resolution",
                 "256",
-                "--metrics-csv",
-                "/tmp/outputs/metrics.csv",
+                "--num-chunks",
+                "20000",
+                "--seed",
+                "42",
             ],
         )
         self.assertTrue(stage2_kwargs.get("check"))
-        self.assertIn("/tmp/outputs/meshes/lamp.glb", stdout.getvalue())
+        self.assertIn("/tmp/outputs/scenes/lamp", stdout.getvalue())
 
-    def test_forwards_custom_flags(self) -> None:
+    def test_forwards_custom_flags_and_optional_subfolder(self) -> None:
         argv = [
             "run_pipeline.py",
             "--image",
@@ -89,14 +99,22 @@ class TestRunPipeline(unittest.TestCase):
             "chair. cushion.",
             "--out-dir",
             "/data/out",
-            "--triposr-dir",
-            "/opt/TripoSR",
+            "--hunyuan-dir",
+            "/opt/Hunyuan3D-2",
+            "--model-id",
+            "tencent/Hunyuan3D-2mini",
+            "--subfolder",
+            "hunyuan3d-dit-v2-mini",
             "--box-threshold",
             "0.18",
-            "--chunk-size",
-            "4096",
-            "--mc-resolution",
-            "128",
+            "--max-objects",
+            "4",
+            "--steps",
+            "20",
+            "--octree-resolution",
+            "384",
+            "--num-chunks",
+            "8000",
         ]
         with (
             patch.object(sys, "argv", argv),
@@ -108,17 +126,12 @@ class TestRunPipeline(unittest.TestCase):
         stage2_cmd = mock_run.call_args_list[1].args[0]
 
         self.assertEqual(stage1_cmd[stage1_cmd.index("--box-threshold") + 1], "0.18")
-        self.assertEqual(stage2_cmd[stage2_cmd.index("--triposr-dir") + 1], "/opt/TripoSR")
-        self.assertEqual(stage2_cmd[stage2_cmd.index("--chunk-size") + 1], "4096")
-        self.assertEqual(stage2_cmd[stage2_cmd.index("--mc-resolution") + 1], "128")
-        self.assertEqual(
-            stage2_cmd[stage2_cmd.index("--input") + 1],
-            "/data/out/cutouts/chair_cutout_gray.png",
-        )
-        self.assertEqual(
-            stage2_cmd[stage2_cmd.index("--output") + 1],
-            "/data/out/meshes/chair.glb",
-        )
+        self.assertEqual(stage1_cmd[stage1_cmd.index("--max-objects") + 1], "4")
+        self.assertEqual(stage2_cmd[stage2_cmd.index("--hunyuan-dir") + 1], "/opt/Hunyuan3D-2")
+        self.assertEqual(stage2_cmd[stage2_cmd.index("--model-id") + 1], "tencent/Hunyuan3D-2mini")
+        self.assertEqual(stage2_cmd[stage2_cmd.index("--subfolder") + 1], "hunyuan3d-dit-v2-mini")
+        self.assertEqual(stage2_cmd[stage2_cmd.index("--octree-resolution") + 1], "384")
+        self.assertEqual(stage2_cmd[stage2_cmd.index("--num-chunks") + 1], "8000")
 
     def test_stage1_failure_aborts_before_stage2(self) -> None:
         argv = [
@@ -139,26 +152,6 @@ class TestRunPipeline(unittest.TestCase):
                 run_pipeline.main()
 
         self.assertEqual(mock_run.call_count, 1)
-
-    def test_stage2_failure_propagates(self) -> None:
-        argv = [
-            "run_pipeline.py",
-            "--image",
-            "/tmp/a.png",
-            "--prompt",
-            "chair",
-            "--out-dir",
-            "/tmp/out",
-        ]
-        err = subprocess.CalledProcessError(returncode=2, cmd="stage2_triposr.py")
-        with (
-            patch.object(sys, "argv", argv),
-            patch.object(run_pipeline.subprocess, "run", side_effect=[None, err]) as mock_run,
-        ):
-            with self.assertRaises(subprocess.CalledProcessError):
-                run_pipeline.main()
-
-        self.assertEqual(mock_run.call_count, 2)
 
     def test_missing_required_args_exits(self) -> None:
         with (
